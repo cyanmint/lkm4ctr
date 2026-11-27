@@ -499,12 +499,35 @@ void __nocfi vns_free_nsproxy(struct nsproxy *ns) /* [RENAME] */
  * own (resolved-by-name) free_nsproxy() instead; if that could not be
  * resolved, leak the reference rather than risk corrupting memory.
  */
+/*
+ * [BUILD-COMPAT] __nocfi: vns_real_free_nsproxy_fn holds a raw kallsyms
+ * address (shadow_hook_install() stores hook->address there verbatim, it is
+ * not a CFI jump-table slot), so an instrumented indirect call through it
+ * trips the running kernel's forward-edge CFI check:
+ * __cfi_slowpath_diag() cannot match the module's expected
+ * `void (struct nsproxy *)` type id against the address this kernel exposes
+ * as free_nsproxy(), and __cfi_check_fail() calls panic().
+ *
+ * Reproduced on android13-5.15 GKI (CONFIG_CFI_CLANG=y,
+ * CONFIG_CFI_CLANG_SHADOW=y) as a hard panic -- panic+0x1b8 <-
+ * __cfi_check_fail <-
+ * __cfi_slowpath_diag <- vns_free_nsproxy_hook [lkm4ctr] <- do_group_exit
+ * -- on every task exit that reached native nsproxy teardown, i.e. a few
+ * minutes after load under ordinary app churn. Same failure class and same
+ * remedy as vns_call_real_exit_fs() further down: every resolved-pointer
+ * call site in this file has to sit in a __nocfi function.
+ */
+static void __nocfi vns_call_real_free_nsproxy(struct nsproxy *ns)
+{
+	vns_real_free_nsproxy_fn(ns);
+}
+
 static void vns_put_foreign_nsproxy(struct nsproxy *ns)
 {
 	if (!vns_put_count(&ns->count))
 		return;
 	if (vns_real_free_nsproxy_fn) {
-		vns_real_free_nsproxy_fn(ns);
+		vns_call_real_free_nsproxy(ns);
 		return;
 	}
 	LKM4CTR_WARN(VENDOR_KERNEL_TAG,
@@ -1189,7 +1212,7 @@ static void vns_free_nsproxy_hook(struct nsproxy *ns)
 	}
 
 	if (vns_real_free_nsproxy_fn)
-		vns_real_free_nsproxy_fn(ns);
+		vns_call_real_free_nsproxy(ns);
 }
 
 static struct shadow_hook vns_free_nsproxy_shadow_hook =
