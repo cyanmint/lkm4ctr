@@ -126,11 +126,19 @@ ccflags-y += -I$(srctree)/fs
 #   - kernel/nsproxy.o: defines vns_exit_kprobe_pre_handler()
 #     (kprobe pre_handler on do_exit()); its shadow_hook_resolve()-based
 #     init_cgroup_ns/proc_alloc_inum lookups are called through from
-#     vendor_kernel_module.o, which stays in this list. The one genuine
-#     unsafe indirect call in this file (create_new_namespaces(), through
-#     the resolved vns_copy_mnt_ns_fn pointer) is marked __nocfi
-#     individually instead -- CI observed a live "CFI failure ... (target:
-#     copy_mnt_ns+...)" panic here when this call was left unmarked.
+#     vendor_kernel_module.o, which stays in this list. Every function here
+#     that calls through a resolved pointer is marked __nocfi individually
+#     instead: create_new_namespaces() (vns_copy_mnt_ns_fn/
+#     vns_copy_net_ns_fn/vns_put_mnt_ns_fn -- CI observed a live "CFI
+#     failure ... (target: copy_mnt_ns+...)" panic here when this call was
+#     left unmarked), vns_free_nsproxy(), vns_call_real_exit_fs(),
+#     vns_call_real_exit_task_namespaces() and
+#     vns_call_real_free_nsproxy(). The last one is the resolved
+#     free_nsproxy() pointer used by vns_free_nsproxy_hook()/
+#     vns_put_foreign_nsproxy(); leaving it unmarked panicked an
+#     android13-5.15 GKI device a few minutes after every load, on ordinary
+#     task exit (panic <- __cfi_check_fail <- __cfi_slowpath_diag <-
+#     vns_free_nsproxy_hook <- do_group_exit).
 #   - ipc/util.o: registers sysvipc_proc_ops via
 #     proc_create_data(); makes no unsafe indirect calls of its own.
 #   - ipc/shm.o: defines shm_file_operations/

@@ -417,8 +417,12 @@ ordinary CFI instrumentation:
   `shadow_{,un}register_ftrace_function_fn`/`shadow_ftrace_set_filter_ip_fn`)
   are marked `__nocfi` individually.
 - `vendor/kernel/nsproxy.o` -- defines `vns_exit_kprobe_pre_handler()`
-  (kprobe `pre_handler` on `do_exit()`); makes no unsafe indirect calls of
-  its own.
+  (kprobe `pre_handler` on `do_exit()`) plus the `exit_fs`/`free_nsproxy`/
+  `exit_task_namespaces` shadow-hook replacements. Every function here that
+  calls through a resolved pointer is marked `__nocfi` individually:
+  `create_new_namespaces()`, `vns_free_nsproxy()`,
+  `vns_call_real_exit_fs()`, `vns_call_real_exit_task_namespaces()` and
+  `vns_call_real_free_nsproxy()`.
 - `vendor/ipc/util.o` -- registers `sysvipc_proc_ops` via
   `proc_create_data()`; makes no unsafe indirect calls of its own.
 - `vendor/ipc/shm.o` -- defines `shm_file_operations`/
@@ -474,6 +478,37 @@ a precise per-function `__nocfi` split (as done for the objects above) is a
 larger, separate effort; this remains a known gap where the same class of
 CFI panic could in principle occur once overlay mounts are actually
 exercised on a `CONFIG_CFI_CLANG=y` kernel.
+
+### Diagnosing which resolved symbols are CFI-unsafe
+
+Not every `shadow_hook_resolve()`d symbol is equally dangerous. Under the
+legacy `CONFIG_CFI_CLANG` + `CONFIG_CFI_CLANG_SHADOW` scheme a symbol can
+only serve as an indirect-call target once the kernel emitted a CFI
+jump-table slot for it, which `/proc/kallsyms` shows as a second entry:
+
+```sh
+grep -w free_nsproxy.cfi_jt /proc/kallsyms   # no output -> indirect call panics
+grep -w vfs_mkdir.cfi_jt     /proc/kallsyms   # present    -> indirect call is fine
+```
+
+Functions whose address is never taken inside `vmlinux` -- `free_nsproxy`,
+`exit_fs`, `do_mmap`, `proc_alloc_inum`, `path_mount`, ... -- have no slot,
+so an instrumented indirect call through the resolved address reaches
+`__cfi_slowpath_diag()` -> `__cfi_check_fail()` -> `panic()`, with a
+backtrace that names the module function which made the call:
+
+```
+panic <- __cfi_check_fail <- __cfi_slowpath_diag <-
+vns_free_nsproxy_hook [lkm4ctr] <- kretprobe_trampoline <- do_group_exit
+```
+
+Query the target device's `/proc/kallsyms` this way before deciding whether
+a call site needs `__nocfi`, instead of inferring it from the callee's name
+or prototype: `module_refcount` and `vfs_mkdir` are safe on the same kernel
+on which `free_nsproxy`, `exit_fs`, `do_mmap` and `proc_alloc_inum` are not
+(the `do_mmap`/`security_*`/`__audit_*` wrappers are only saved today by
+living in CFI-disabled objects such as `vendor_kernel_ipc_compat.o`, not by
+their own annotations).
 
 ## `lookup_one` symbol resolution (KMI >= 6.3)
 
