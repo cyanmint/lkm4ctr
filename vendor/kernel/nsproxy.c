@@ -499,12 +499,31 @@ void __nocfi vns_free_nsproxy(struct nsproxy *ns) /* [RENAME] */
  * own (resolved-by-name) free_nsproxy() instead; if that could not be
  * resolved, leak the reference rather than risk corrupting memory.
  */
+/*
+ * [CFI-FIX] vns_real_free_nsproxy_fn holds a raw kallsyms address stored
+ * verbatim by shadow_hook_install(); it is not a CFI jump-table slot.  On a
+ * CONFIG_CFI_CLANG=y + CONFIG_CFI_CLANG_SHADOW=y kernel (confirmed on the
+ * target device: `grep -w free_nsproxy.cfi_jt /proc/kallsyms` returns
+ * nothing) an instrumented indirect call through it reaches
+ * __cfi_slowpath_diag() -> __cfi_check_fail() -> panic(), which showed up as
+ * a hard panic a few minutes after load under ordinary app churn:
+ *   panic <- __cfi_check_fail <- __cfi_slowpath_diag <-
+ *   vns_free_nsproxy_hook [lkm4ctr] <- do_group_exit
+ * Call the target from a narrow __nocfi function instead, the same remedy
+ * already applied to vns_call_real_exit_fs() and
+ * vns_call_real_exit_task_namespaces() above.
+ */
+static void __nocfi vns_call_real_free_nsproxy(struct nsproxy *ns)
+{
+	vns_real_free_nsproxy_fn(ns);
+}
+
 static void vns_put_foreign_nsproxy(struct nsproxy *ns)
 {
 	if (!vns_put_count(&ns->count))
 		return;
 	if (vns_real_free_nsproxy_fn) {
-		vns_real_free_nsproxy_fn(ns);
+		vns_call_real_free_nsproxy(ns);
 		return;
 	}
 	LKM4CTR_WARN(VENDOR_KERNEL_TAG,
@@ -1189,7 +1208,7 @@ static void vns_free_nsproxy_hook(struct nsproxy *ns)
 	}
 
 	if (vns_real_free_nsproxy_fn)
-		vns_real_free_nsproxy_fn(ns);
+		vns_call_real_free_nsproxy(ns);
 }
 
 static struct shadow_hook vns_free_nsproxy_shadow_hook =
