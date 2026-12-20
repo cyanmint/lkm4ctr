@@ -549,13 +549,11 @@ Android GKI ranges instead of carrying separate per-era copies.
   `register_filesystem()`/`unregister_filesystem()`. Instead,
   `glue/vendor_kernel_overlay.c` hooks the exported `get_fs_type()` kernel
   function (the same lookup `mount(2)` itself uses to resolve a filesystem
-  name) and, for the name `"overlay"`, always hands out `vns_ovl_fs_type`
-  -- unconditionally, regardless of whether the running kernel also ships
-  its own built-in overlayfs or a separate `overlay.ko`. This means
-  `mount -t overlay ...` always uses this vendored implementation while
-  `lkm4ctr.ko` is loaded, with zero risk of a `register_filesystem()`
-  `-EBUSY` collision against a real one (since it is never registered into
-  the global `file_systems` list at all).
+  name) and returns `vns_ovl_fs_type` for `"overlay"` by default. The
+  vendored type never enters the kernel's filesystem list, so it cannot
+  collide with a registered type of the same name. With
+  `vendored_overlayfs=0`, initialization skips both the vendored filesystem
+  setup and the hook. Teardown skips both as well.
 - `vns_ovl_mount_count` (new, not upstream) tracks live vendored-overlay
   mounts (incremented in `ovl_fill_super()` on success, decremented in the
   new `vns_ovl_kill_sb()` wrapper around `kill_anon_super()`) and is

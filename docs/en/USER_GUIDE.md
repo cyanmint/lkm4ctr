@@ -117,6 +117,18 @@ sudo "$HOME/lkm4ctr/lkm4ctr_checker"
 
 If `insmod` fails, preserve the complete error and inspect the kernel log. Common causes are a KMI/ABI mismatch, an unknown symbol, module signature enforcement, missing root capability, or a kernel outside the supported range. Never work around an unknown-symbol or version error by forcing the load.
 
+### Keep the kernel's OverlayFS
+
+If the vendored OverlayFS stalls during a mount on a kernel that already provides OverlayFS, load the module with:
+
+```sh
+sudo insmod ./lkm4ctr.ko vendored_overlayfs=0
+```
+
+The setting applies for that module load. With it set to `0`, lkm4ctr skips the vendored OverlayFS setup and leaves filesystem lookup to the kernel. The default is `1`. The kernel must provide OverlayFS if your workloads need it, and its backing-filesystem restrictions still apply.
+
+The KernelSU loader and hot reload use the default. To keep the opt-out, supply it each time you load the module manually.
+
 ## 7. Configure `fuse-overlayfs` as Docker's default
 
 Download the arm64 `fuse-overlayfs` binary from the [official releases page](https://github.com/containers/fuse-overlayfs/releases). Copy it into Termux's executable path and make it executable:

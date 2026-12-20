@@ -90,12 +90,8 @@ config LKM4CTR_VENDOR_KERNEL_OVERLAYFS
 	depends on LKM4CTR_VENDOR_KERNEL
 	default y
 	help
-	  Vendor the entire Linux kernel overlayfs (fs/overlayfs/) into
-	  lkm4ctr.ko and always use it for "overlay" mounts. Hooks
-	  get_fs_type() so every lookup for the name "overlay" is answered
-	  by this vendored implementation, unconditionally -- regardless of
-	  whether the running kernel also ships its own built-in overlayfs
-	  or overlay.ko; the real get_fs_type() is never even consulted for
-	  that name. Auto-installs at insmod time alongside the rest of
-	  vendor_kernel; mount count is exposed via the vendor_kernel
-	  diagfs status file. See README.md.
+	  Build the vendored OverlayFS into lkm4ctr.ko. By default the
+	  module hooks get_fs_type() so "overlay" lookups use the vendored
+	  implementation. Set vendored_overlayfs=0 at module load to leave
+	  lookups to the running kernel. The vendor_kernel diagfs status
+	  file reports the vendored mount count.
