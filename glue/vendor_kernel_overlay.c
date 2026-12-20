@@ -23,14 +23,10 @@
  *
  * Instead this hooks get_fs_type(), the exported kernel function
  * mount(2)'s filesystem-type lookup path already calls to resolve a name
- * to a struct file_system_type *. For the name "overlay", this hook always
- * hands out vns_ovl_fs_type -- unconditionally, regardless of whether the
- * running kernel has its own working overlayfs -- without ever calling
- * through to the real get_fs_type() for that name (so no module reference
- * is ever taken against a real overlay.ko, and it is never even looked
- * up). "mount -t overlay ..." therefore always uses this vendored
- * implementation while this module is loaded. Every other filesystem name
- * passes through to the real get_fs_type() untouched.
+ * to a struct file_system_type *. By default the hook returns
+ * vns_ovl_fs_type for "overlay" and passes other names through to the
+ * original lookup. With vendored_overlayfs=0 the hook is not installed,
+ * so the running kernel resolves "overlay" as usual.
  */
 #include <linux/kernel.h>
 #include <linux/fs.h>
@@ -41,6 +37,10 @@
 #include "../vendor/vendor_kernel.h"
 #include "shadow_hook.h"
 #include "lkm4ctr_log.h"
+
+static bool vendored_overlayfs = true;
+module_param(vendored_overlayfs, bool, 0444);
+MODULE_PARM_DESC(vendored_overlayfs, "Use the vendored OverlayFS implementation (default: true)");
 
 /*
  * Since the overlayfs unification, vendor/fs/overlayfs/ is a SINGLE copy
@@ -88,8 +88,15 @@ struct shadow_hook *vendor_kernel_overlay_hooks[] = {
 
 int vns_overlay_init(void)
 {
-	int err = vns_ovl_init();
+	int err;
 
+	if (!vendored_overlayfs) {
+		LKM4CTR_INFO("vendor_kernel",
+			     "vendored overlayfs disabled; using the running kernel's overlay lookup");
+		return 0;
+	}
+
+	err = vns_ovl_init();
 	if (err) {
 		LKM4CTR_ERR("vendor_kernel", "failed to init vendored overlayfs (%d)", err);
 		return err;
@@ -106,6 +113,9 @@ int vns_overlay_init(void)
 
 void vns_overlay_exit(void)
 {
+	if (!vendored_overlayfs)
+		return;
+
 	shadow_hook_remove_all(vendor_kernel_overlay_hooks);
 	vns_ovl_exit();
 	LKM4CTR_INFO("vendor_kernel", "vendored overlayfs override removed");
